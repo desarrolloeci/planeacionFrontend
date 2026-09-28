@@ -147,7 +147,7 @@ export default function DetalleActividad({ actividad }) {
                                 d.horas.map((h, j) => (
                                     <tr key={`${i}-${j}`}>
                                         <td style={td}>
-                                            {d.nombreparticpprs !== "Sin definir"
+                                            {d.nombreparticpprs !== "Sin Definir"
                                                 ? getNombrePersona(d.nombreparticpprs)
                                                 : d.cargoparticprs}
                                         </td>
@@ -160,7 +160,7 @@ export default function DetalleActividad({ actividad }) {
                             ) : (
                                 <tr key={i}>
                                     <td style={td}>
-                                        {d.nombreparticpprs !== "Sin definir"
+                                        {d.nombreparticpprs !== "Sin Definir"
                                             ? getNombrePersona(d.nombreparticpprs)
                                             : d.cargoparticprs}
                                     </td>

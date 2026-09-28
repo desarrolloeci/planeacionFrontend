@@ -160,7 +160,9 @@ export default function NuevoProyecto({ modoEdicion = false, datosIniciales = nu
 
 
     const getNombrePersona = (codEmp) => {
-        const persona = responsables.find(r => r.cod_emp === codEmp);
+
+        console.log(codEmp)
+        const persona = responsables.find(r => r.cod_emp.trim() === codEmp.trim());
         return persona ? persona.nombres : '';
     };
 
@@ -182,43 +184,52 @@ export default function NuevoProyecto({ modoEdicion = false, datosIniciales = nu
 
     const fetchDedicaciones = async (idactividad) => {
         try {
-
             const resPersonal = await fetch(`${API_BASE_URL}/personal/actividad/${idactividad}`);
             const personalList = await resPersonal.json();
 
-
+            // 1. Verificar cuántas personas llegaron realmente
+            console.log(`Personas en actividad ${idactividad}:`, personalList.length);
 
             const personalConDedicacion = await Promise.all(
                 personalList.map(async (p) => {
                     try {
-
-                        const resHoras = await fetch(
-                            `${API_BASE_URL}/horas-personal/personal/${p.idpersonal}`
-                        );
+                        const resHoras = await fetch(`${API_BASE_URL}/horas-personal/personal/${p.idpersonal}`);
                         const horasList = await resHoras.json();
 
-
-
-
                         const totalHoras = horasList.reduce(
-                            (s, h) => s + (Number(h.horas) || 0),
-                            0
+                            (s, h) => s + (Number(h.horas) || 0), 0
                         );
 
-                        if (totalHoras === 0) return [];
+                        console.log(`⚠️ Personal ${p.idpersonal} tiene totalHoras = ${totalHoras}. Se retorna [].`);
+                        if (totalHoras === 0) {
+                            console.log(`⚠️ Personal ${p.idpersonal} tiene totalHoras = 0. Se retorna [].`);
+                            return [];
+                        }
 
-                        var retorno = horasList.map(h => ({
-                            agno: h.id.agno,
-                            valor: Math.round(
-                                ((Number(h.horas) || 0) / totalHoras) * (Number(p.valorprs) || 0)
-                            )
-                        }));
+                        const retorno = horasList.map(h => {
+                            const horas = Number(h.horas) || 0;
+                            const valorprs = Number(p.valorprs) || 0;
+                            const cantPer = Number(h.cantPer) || 0;
 
+                            console.log(horas)
+                            console.log(valorprs)
+                            console.log(cantPer)
 
+                            // 2. Verificar si algún multiplicador se está volviendo 0 accidentalmente
+                            if (valorprs === 0 || cantPer === 0) {
+                                console.warn(`⚠️ Ojo: Para el personal ${p.idpersonal}, valorprs es ${valorprs} y cantPer es ${cantPer}`);
+                            }
 
-                        return retorno
+                            return {
+                                agno: h.id.agno,
+                                valor: Math.round((horas) * valorprs * cantPer)
+                            };
+                        });
 
+                        // 3. Ver qué retorna cada persona individualmente antes de mezclarlo
+                        console.log(`✅ Aporte calculado para personal ${p.idpersonal}:`, retorno);
 
+                        return retorno;
 
                     } catch (err) {
                         console.error(`Error procesando personal ${p.idpersonal}`, err);
@@ -227,18 +238,21 @@ export default function NuevoProyecto({ modoEdicion = false, datosIniciales = nu
                 })
             );
 
-
             const dedicacionPorAnio = {};
 
             personalConDedicacion.flat().forEach(d => {
-                dedicacionPorAnio[d.agno] =
-                    (dedicacionPorAnio[d.agno] || 0) + d.valor;
+                dedicacionPorAnio[d.agno] = (dedicacionPorAnio[d.agno] || 0) + d.valor;
             });
 
-            return Object.entries(dedicacionPorAnio).map(([agno, valor]) => ({
+            const resultadoFinal = Object.entries(dedicacionPorAnio).map(([agno, valor]) => ({
                 agno: Number(agno),
                 valor
             }));
+
+            // 4. Ver el resultado consolidado
+            console.log('📊 Resultado Final consolidado:', resultadoFinal);
+
+            return resultadoFinal;
 
         } catch (error) {
             console.error(`Error al obtener dedicación para actividad ${idactividad}:`, error);
@@ -296,7 +310,7 @@ export default function NuevoProyecto({ modoEdicion = false, datosIniciales = nu
             const cargoSeleccionado = cargos.find(c => c.cod_car === dedicacionSeleccionada);
             if (cargoSeleccionado) {
                 valorprs = (Number(cargoSeleccionado.usrValHora || 0) * totalCantidad * totalHoras);
-                nombreparticpprs = "Sin definir";
+                nombreparticpprs = "Sin Definir";
                 cargoparticprs = cargoSeleccionado.nom_car;
             }
         }
@@ -418,7 +432,7 @@ export default function NuevoProyecto({ modoEdicion = false, datosIniciales = nu
                 if (cargoSeleccionado) {
                     valorprs =
                         Number(cargoSeleccionado.usrValHora || 0) * totalCantidad * totalHoras;
-                    nombreparticpprs = "Sin definir";
+                    nombreparticpprs = "Sin Definir";
                     cargoparticprs = cargoSeleccionado.nom_car;
                 }
             }
@@ -3243,6 +3257,14 @@ export default function NuevoProyecto({ modoEdicion = false, datosIniciales = nu
 
 
                                             formData.actividades.map((act, idx) => {
+
+
+
+                                                if (act.idactividad === 1848) {
+                                                    console.log(dedicacionPorActividad[act.idactividad])
+                                                }
+
+
                                                 const totalDedicacion = dedicacionPorActividad[act.idactividad]?.reduce((sum, e) => sum + (e.valor || 0), 0) || 0;
                                                 const totalErogacion = erogacionesPorActividad[act.idactividad]?.reduce((sum, e) => sum + (e.valor || 0), 0) || 0;
                                                 const totalActividad = totalDedicacion + totalErogacion;
@@ -4806,9 +4828,9 @@ export default function NuevoProyecto({ modoEdicion = false, datosIniciales = nu
 
                         return {
                             ...persona,
-                            tipo: persona.nombreparticpprs !== "Sin definir" ? "persona" : "cargo",
-                            idpersona: persona.nombreparticpprs !== "Sin definir" ? persona.nombreparticpprs : "",
-                            idcargo: persona.nombreparticpprs === "Sin definir" ? cargos.find(c => c.nom_car === persona.cargoparticprs).cod_car : "",
+                            tipo: persona.nombreparticpprs !== "Sin Definir" ? "persona" : "cargo",
+                            idpersona: persona.nombreparticpprs !== "Sin Definir" ? persona.nombreparticpprs : "",
+                            idcargo: persona.nombreparticpprs === "Sin Definir" ? cargos.find(c => c.nom_car === persona.cargoparticprs).cod_car : "",
                             horas
                         };
                     } catch (err) {
@@ -5404,7 +5426,7 @@ export default function NuevoProyecto({ modoEdicion = false, datosIniciales = nu
 
 
             const dedText = ded.flatMap(d => d.horas?.map(h =>
-                `• ${d.nombreparticpprs !== 'Sin definir' ? getNombrePorStr(responsables, d.nombreparticpprs) : d.cargoparticprs} (${h.id.agno}): ${h.horas}h`
+                `• ${d.nombreparticpprs !== 'Sin Definir' ? getNombrePorStr(responsables, d.nombreparticpprs) : d.cargoparticprs} (${h.id.agno}): ${h.horas}h`
             ) || []).join('\n');
 
 
@@ -5746,7 +5768,7 @@ export default function NuevoProyecto({ modoEdicion = false, datosIniciales = nu
                     '', '', '', '', '',
 
                     d
-                        ? (d.nombreparticpprs !== 'Sin definir'
+                        ? (d.nombreparticpprs !== 'Sin Definir'
                             ? getNombrePorStr(responsables, d.nombreparticpprs.trim())
                             : d.cargoparticprs)
                         : '',
@@ -6548,55 +6570,71 @@ export default function NuevoProyecto({ modoEdicion = false, datosIniciales = nu
                                             ))}
                                             <TableCell>Acciones</TableCell>
                                         </TableRow>
+                                        <TableRow>
+                                            <TableCell>-</TableCell>
+
+                                            <TableCell align="center">Horas / Personas</TableCell>
+
+
+                                            <TableCell>Acciones</TableCell>
+                                        </TableRow>
                                     </TableHead>
                                     <TableBody>
-                                        {actividadEnEdicion.personal.map((p, idx) => (
-                                            <TableRow key={idx}>
-                                                <TableCell>
-                                                    {p.tipo === "persona"
-                                                        ? getNombrePersona(p.nombreparticpprs)
-                                                        : p.cargoparticprs}
-                                                </TableCell>
+                                        {actividadEnEdicion.personal.map((p, idx) => {
+                                            // 👇 Aquí pones tu console.log antes del return
+                                            console.log(`Datos del personal en índice ${idx}:`, p);
 
-                                                {anios.map((anio) => {
-                                                    const registro = p.horas.find((h) => h.agno === anio) || {};
-                                                    return (
-                                                        <TableCell key={anio} align="center">
-                                                            {registro.horas || 0}
-                                                        </TableCell>
-                                                    );
-                                                })}
+                                            return (
+                                                <TableRow key={idx}>
+                                                    <TableCell>
+                                                        {p.tipo === "persona"
+                                                            ? getNombrePersona(p.nombreparticpprs)
+                                                            : p.cargoparticprs}
+                                                    </TableCell>
 
-                                                <TableCell align="center">
-                                                    <Tooltip title="Editar dedicación">
-                                                        <IconButton color="primary" onClick={() => {
+                                                    {anios.map((anio) => {
+                                                        const registro = p.horas.find((h) => h.agno === anio) || {};
+                                                        console.log(registro)
+                                                        return (
+                                                            <TableCell key={anio} align="center">
+                                                                {registro.horas || 0} /
+                                                                {registro.CantPer || 0}
+                                                            </TableCell>
 
+                                                        );
+                                                    })}
 
-                                                            setDedicacionActual(p);
-                                                            setOpenModalDedicacion(true);
-                                                        }}>
-                                                            <Edit size="22" />
-                                                        </IconButton>
-                                                    </Tooltip>
-                                                    <Tooltip title="Ver dedicación semanal">
-                                                        <IconButton
-                                                            color="info"
-                                                            onClick={() => {
-                                                                setPersonalDedicacionSemanal(p);
-                                                                setOpenModalDedicacionSemanal(true);
-                                                            }}
-                                                        >
-                                                            <Eye size="22" />
-                                                        </IconButton>
-                                                    </Tooltip>
-                                                    <Tooltip title="Eliminar">
-                                                        <IconButton color="error" onClick={() => handleEliminarPersonal(idx)}>
-                                                            <Trash size="22" />
-                                                        </IconButton>
-                                                    </Tooltip>
-                                                </TableCell>
-                                            </TableRow>
-                                        ))}
+                                                    <TableCell align="center">
+                                                        <Tooltip title="Editar dedicación">
+                                                            <IconButton color="primary" onClick={() => {
+                                                                setDedicacionActual(p);
+                                                                setOpenModalDedicacion(true);
+                                                            }}>
+                                                                <Edit size="22" />
+                                                            </IconButton>
+                                                        </Tooltip>
+
+                                                        <Tooltip title="Ver dedicación semanal">
+                                                            <IconButton
+                                                                color="info"
+                                                                onClick={() => {
+                                                                    setPersonalDedicacionSemanal(p);
+                                                                    setOpenModalDedicacionSemanal(true);
+                                                                }}
+                                                            >
+                                                                <Eye size="22" />
+                                                            </IconButton>
+                                                        </Tooltip>
+
+                                                        <Tooltip title="Eliminar">
+                                                            <IconButton color="error" onClick={() => handleEliminarPersonal(idx)}>
+                                                                <Trash size="22" />
+                                                            </IconButton>
+                                                        </Tooltip>
+                                                    </TableCell>
+                                                </TableRow>
+                                            ); // <-- Importante: aquí termina el return
+                                        })}
                                     </TableBody>
                                 </Table>
                             </Box>
@@ -7365,7 +7403,7 @@ export default function NuevoProyecto({ modoEdicion = false, datosIniciales = nu
                                                                             d.horas?.map((h, j) => (
                                                                                 <TableRow key={`${idx}-${j}`}>
                                                                                     <TableCell>
-                                                                                        {d.nombreparticpprs !== 'Sin definir'
+                                                                                        {d.nombreparticpprs !== 'Sin Definir'
                                                                                             ? getNombrePorStr(responsables, d.nombreparticpprs)
                                                                                             : d.cargoparticprs}
                                                                                     </TableCell>
