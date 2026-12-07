@@ -1,4 +1,5 @@
 import axios from 'axios';
+import dayjs from 'dayjs';
 import { useNavigate } from 'react-router';
 import React, { useEffect, useState } from 'react';
 import { getStorage, setStorage } from 'minimal-shared/utils';
@@ -7,24 +8,36 @@ import { Eye, Lock, Unlock, CloseCircle } from 'iconsax-react';
 import {
   Table, TableBody, TableCell, TableContainer, TableHead,
   TableRow, TablePagination, Paper, IconButton, TextField,
-  MenuItem, Grid, Box, InputLabel, FormControl, Select, Button,
+  MenuItem, Grid, Box, Select, Button,
   Snackbar, Alert, CircularProgress
 } from '@mui/material';
 
 import { paths } from 'src/routes/paths';
-
 import { DashboardContent } from 'src/layouts/dashboard';
-
 import { CustomBreadcrumbs } from 'src/components/custom-breadcrumbs';
-
 import SeguimientoFechas from './SeguimientoFechas';
 import { API_BASE_URL } from 'src/config/api';
 
-const planes = JSON.parse(getStorage("planesList"));
-const unidades = JSON.parse(getStorage("unidadesList"));
-const estados = JSON.parse(getStorage("estadosGenList"));
-const usuario = JSON.parse(getStorage("user"));
+const planes = JSON.parse(getStorage("planesList") || "[]");
+const unidades = JSON.parse(getStorage("unidadesList") || "[]");
+const estados = JSON.parse(getStorage("estadosGenList") || "[]");
+const usuario = JSON.parse(getStorage("user") || "{}");
 const esGestionador = usuario?.perfil === 'Gestionador';
+
+const parseFechaLocal = (fechaValor, finDeDia = false) => {
+  if (!fechaValor) return null;
+  const soloFecha = String(fechaValor).split('T')[0];
+  return new Date(`${soloFecha}T${finDeDia ? '23:59:59' : '00:00:00'}`);
+};
+
+const normalizarFechaConfig = (f) => ({
+  id: f.id,
+  feciniseg: parseFechaLocal(f.id?.feciniseg ?? f.feciniseg, false),
+  fecfinseg: parseFechaLocal(f.fecfinseg, true),
+  fechainiodi: parseFechaLocal(f.fechainiodi, false),
+  fechafinodi: parseFechaLocal(f.fechafinodi, true),
+  flag: Number(f.id?.flag ?? f.flag ?? 0)
+});
 
 const GestionProyectosSeguimiento = () => {
   const navigate = useNavigate();
@@ -33,25 +46,17 @@ const GestionProyectosSeguimiento = () => {
   const [order, setOrder] = useState('desc');
   const [orderBy, setOrderBy] = useState('idproyecto');
   const [fechaActiva, setFechaActiva] = useState(true);
-  const fechaHoy = new Date();
+  const [iniciandoId, setIniciandoId] = useState(null);
 
   const [filtros, setFiltros] = useState({
     nombrepr: '', idplan: '', idproyecto: '',
-    unidadejecutora: '', fechacrea: '', estadoSeg: ''
+    unidadejecutora: '', fechacrea: '', estadoSegu: ''
   });
   const [criterios, setCriterios] = useState({ ...filtros });
   const [page, setPage] = useState(0);
   const [rowsPerPage, setRowsPerPage] = useState(5);
-
-
   const [loading, setLoading] = useState(false);
-
-
   const [snackbar, setSnackbar] = useState({ open: false, message: '', severity: 'success' });
-
-  useEffect(() => {
-    validarFechasSeguimiento();
-  }, []);
 
   useEffect(() => {
     cargarSeguimientosDesdeAPI();
@@ -63,56 +68,63 @@ const GestionProyectosSeguimiento = () => {
       const res = await fetch(`${API_BASE_URL}/seguimientos`);
       const data = await res.json();
       setSeguimientosList(data);
-      validarFechasSeguimiento(data);
+      setStorage("seguimientosList", JSON.stringify(data));
+      await validarFechasSeguimiento();
     } catch (error) {
       console.error("Error cargando seguimientos desde API:", error);
+      await validarFechasSeguimiento();
     } finally {
       setLoading(false);
     }
   };
 
-  const validarFechasSeguimiento = async (seguimientos = []) => {
+  const validarFechasSeguimiento = async () => {
     try {
       const response = await fetch(`${API_BASE_URL}/fechaseguimiento`);
-      const fechas = await response.json();
+      const fechasRaw = await response.json();
+      const fechasNormalizadas = fechasRaw
+        .map(normalizarFechaConfig)
+        .sort((a, b) => dayjs(b.fechainiodi).diff(dayjs(a.fechainiodi)));
 
-      const fechaValida = fechas.find(f => {
-        const inicio = new Date(f.feciniseg);
-        const fin = new Date(f.fecfinseg);
-        return f.flag === 1 && fechaHoy >= inicio && fechaHoy <= fin;
-      });
+      const fechaHoy = new Date();
+      const fechaValida = fechasNormalizadas.find(f =>
+        f.flag === 1 &&
+        f.feciniseg &&
+        f.fecfinseg &&
+        fechaHoy >= f.feciniseg &&
+        fechaHoy <= f.fecfinseg
+      );
 
       if (!fechaValida && esGestionador) {
         setFechaActiva(false);
+        setProyectos([]);
       } else {
         setFechaActiva(true);
-        cargarProyectosDesdeAPI(seguimientos);
+        await cargarProyectosDesdeAPI(fechasNormalizadas);
       }
     } catch (error) {
-      setFechaActiva(false);
-      cargarProyectosDesdeAPI(seguimientos);
       console.error("Error validando fechas de seguimiento:", error);
+      setFechaActiva(!esGestionador);
+      await cargarProyectosDesdeAPI([]);
     }
   };
 
-  const cargarProyectosDesdeAPI = async (seguimientos) => {
+  const cargarProyectosDesdeAPI = async (fechasPreCargadas = null) => {
     setLoading(true);
     try {
-      const resFechas = await fetch(`${API_BASE_URL}/fechaseguimiento`);
-      const fechas = await resFechas.json();
+      let fechasNormalizadas = fechasPreCargadas;
 
-      const fechasNormalizadas = fechas.map(f => ({
-        id: f.id,
-        feciniseg: new Date(f.id.feciniseg),
-        fecfinseg: new Date(f.fecfinseg),
-        fechainiodi: new Date(f.fechainiodi),
-        fechafinodi: new Date(f.fechafinodi),
-        flag: f.id.flag || f.flag
-      }));
+      if (!fechasNormalizadas) {
+        const resFechas = await fetch(`${API_BASE_URL}/fechaseguimiento`);
+        const fechasRaw = await resFechas.json();
+        fechasNormalizadas = fechasRaw
+          .map(normalizarFechaConfig)
+          .sort((a, b) => dayjs(b.fechainiodi).diff(dayjs(a.fechainiodi)));
+      }
 
       const fechaActivaObj = fechasNormalizadas.find(f => f.flag === 1);
-      const fecha_ini_seg = fechaActivaObj ? new Date(fechaActivaObj.feciniseg) : new Date();
-      const fecha_fin_seg = fechaActivaObj ? new Date(fechaActivaObj.fecfinseg) : new Date();
+      const fecha_ini_seg = fechaActivaObj?.feciniseg || null;
+      const fecha_fin_seg = fechaActivaObj?.fecfinseg || null;
 
       const estadosF = [5];
       const response = await fetch(`${API_BASE_URL}/proyectos/filtrar-estados`, {
@@ -125,12 +137,13 @@ const GestionProyectosSeguimiento = () => {
       let data2 = [];
 
       for (const element of data) {
-        if (element.estadopr !== 1) {
+        if (Number(element.estadopr) !== 1) {
           let seguimientosProyecto = [];
           try {
             const resSeg = await fetch(`${API_BASE_URL}/seguimientos/proyecto/${element.idproyecto}`);
-            if (!resSeg.ok) throw new Error(`Error obteniendo seguimientos para proyecto ${element.idproyecto}`);
-            seguimientosProyecto = await resSeg.json();
+            if (resSeg.ok) {
+              seguimientosProyecto = await resSeg.json();
+            }
           } catch (error) {
             console.error(`Error consultando seguimientos del proyecto ${element.idproyecto}:`, error);
           }
@@ -138,14 +151,20 @@ const GestionProyectosSeguimiento = () => {
           let estadoSegu = "iniciar seguimiento";
           let idSeg = null;
 
-          const seguimientoActual = seguimientosProyecto.find(item => {
-            const fechaItem = new Date(item.fechaseg);
-            return fechaItem >= fecha_ini_seg && fechaItem <= fecha_fin_seg;
-          });
+          if (fecha_ini_seg && fecha_fin_seg && Array.isArray(seguimientosProyecto)) {
+            const seguimientoActual = seguimientosProyecto
+              .sort((a, b) => Number(b.idseguimiento) - Number(a.idseguimiento))
+              .find(item => {
+                const fechaItem = parseFechaLocal(item.fechaseg, false);
+                return fechaItem && fechaItem >= fecha_ini_seg && fechaItem <= fecha_fin_seg;
+              });
 
-          if (seguimientoActual) {
-            estadoSegu = seguimientoActual.estadoseg === "1" ? "continuar seguimiento" : "seguimiento realizado";
-            idSeg = seguimientoActual.idseguimiento;
+            if (seguimientoActual) {
+              estadoSegu = String(seguimientoActual.estadoSegu) === "1"
+                ? "continuar seguimiento"
+                : "seguimiento realizado";
+              idSeg = seguimientoActual.idseguimiento;
+            }
           }
 
           const proyecto = {
@@ -155,8 +174,8 @@ const GestionProyectosSeguimiento = () => {
             unidadejecutora: element.unidadejecutora,
             estado: element.estadopr,
             fechacrea: element.fechacrea,
-            estadoSeg: estadoSegu,
-            idSeg: idSeg,
+            estadoSegu,
+            idSeg,
             ccdirectorpr: element.ccdirectorpr,
             ccresponsablepr: element.ccresponsablepr
           };
@@ -166,8 +185,9 @@ const GestionProyectosSeguimiento = () => {
       }
 
       if (esGestionador) {
+        const userId = String(usuario.id || '').trim();
         data2 = data2.filter(
-          p => p.ccdirectorpr === usuario.id || p.ccresponsablepr === usuario.id
+          p => String(p.ccdirectorpr || '').trim() === userId || String(p.ccresponsablepr || '').trim() === userId
         );
       }
 
@@ -192,7 +212,7 @@ const GestionProyectosSeguimiento = () => {
   };
 
   const limpiarFiltros = () => {
-    const vacios = { idproyecto: '', nombrepr: '', idplan: '', unidadejecutora: '', estado: '', fechacrea: '' };
+    const vacios = { idproyecto: '', nombrepr: '', idplan: '', unidadejecutora: '', estadoSegu: '', fechacrea: '' };
     setFiltros(vacios);
     setCriterios(vacios);
     setPage(0);
@@ -200,14 +220,16 @@ const GestionProyectosSeguimiento = () => {
 
   const proyectosFiltrados = proyectos.filter(p =>
     (!criterios.idproyecto || String(p.idproyecto).includes(criterios.idproyecto)) &&
-    (!criterios.nombrepr || p.nombrepr.toLowerCase().includes(criterios.nombrepr.toLowerCase())) &&
+    (!criterios.nombrepr || p.nombrepr?.toLowerCase().includes(criterios.nombrepr?.toLowerCase())) &&
     (!criterios.idplan || String(p.idplan) === String(criterios.idplan)) &&
     (!criterios.unidadejecutora || String(p.unidadejecutora) === String(criterios.unidadejecutora)) &&
     (!criterios.fechacrea ||
-      new Date(p.fechacrea).toISOString().split('T')[0] === criterios.fechacrea
+      (p.fechacrea && String(p.fechacrea).split('T')[0] === criterios.fechacrea)
     ) &&
-    (!criterios.estadoSeg || p.estadoSeg.toLowerCase() === criterios.estadoSeg.toLowerCase())
+    (!criterios.estadoSegu || p.estadoSegu.toLowerCase() === criterios.estadoSegu?.toLowerCase())
   );
+
+  console.log(proyectosFiltrados)
 
   const sortComparator = (a, b, key) => {
     if (!a[key]) return 1;
@@ -222,11 +244,12 @@ const GestionProyectosSeguimiento = () => {
   const renderEstadoSeg = (proyecto) => {
     let color = 'inherit';
     let clickHandler = () => { };
+    const estaIniciando = iniciandoId === proyecto.idproyecto;
 
-    switch (proyecto.estadoSeg.toLowerCase()) {
+    switch (proyecto?.estadoSegu?.toLowerCase()) {
       case 'iniciar seguimiento':
         color = 'red';
-        clickHandler = () => iniciarSeguimiento(proyecto);
+        clickHandler = () => !estaIniciando && iniciarSeguimiento(proyecto);
         break;
       case 'continuar seguimiento':
         color = '#EAB308';
@@ -243,26 +266,49 @@ const GestionProyectosSeguimiento = () => {
 
     return (
       <TableCell>
-        <a style={{ color, cursor: 'pointer', textDecoration: 'underline' }} onClick={clickHandler}>
-          {proyecto.estadoSeg}
+        <a
+          style={{
+            color,
+            cursor: estaIniciando ? 'wait' : 'pointer',
+            textDecoration: 'underline',
+            opacity: estaIniciando ? 0.6 : 1
+          }}
+          onClick={clickHandler}
+        >
+          {estaIniciando ? 'Iniciando...' : proyecto.estadoSegu}
         </a>
       </TableCell>
     );
   };
 
   const iniciarSeguimiento = async (proyecto) => {
+    setIniciandoId(proyecto.idproyecto);
     try {
       const response = await fetch(`${API_BASE_URL}/seguimientos?proy=${encodeURIComponent(proyecto.idproyecto)}`, {
         method: 'POST',
       });
 
-      if (!response.ok) throw new Error(`Error ${response.status}`);
-      const data = await response.text();
-      
+      if (!response.ok) {
+        const errorText = await response.text();
+        throw new Error(errorText || `Error ${response.status} al iniciar seguimiento`);
+      }
 
-      cargarProyectosDesdeAPI();
+      setSnackbar({
+        open: true,
+        message: `Seguimiento iniciado correctamente para el proyecto ${proyecto.idproyecto}`,
+        severity: 'success'
+      });
+
+      await cargarSeguimientosDesdeAPI();
     } catch (error) {
       console.error('Error creando seguimiento:', error);
+      setSnackbar({
+        open: true,
+        message: `No se pudo iniciar seguimiento (ID ${proyecto.idproyecto}): ${error.message}`,
+        severity: 'error'
+      });
+    } finally {
+      setIniciandoId(null);
     }
   };
 
@@ -284,12 +330,11 @@ const GestionProyectosSeguimiento = () => {
     try {
       const seguimientoRes = await axios.get(`${API_BASE_URL}/seguimientos/${proyecto.idSeg}`);
       const seguimiento = seguimientoRes.data;
-      const actualizado = { ...seguimiento, estadoseg: "2" };
+      const actualizado = { ...seguimiento, estadoSegu: "2" };
 
       await axios.put(`${API_BASE_URL}/seguimientos/${proyecto.idSeg}`, actualizado);
 
       setSnackbar({ open: true, message: 'Seguimiento cambiado a TERMINADO', severity: 'success' });
-
       await cargarSeguimientosDesdeAPI();
     } catch (error) {
       setSnackbar({ open: true, message: 'Error al cambiar a TERMINADO', severity: 'error' });
@@ -303,12 +348,11 @@ const GestionProyectosSeguimiento = () => {
     try {
       const seguimientoRes = await axios.get(`${API_BASE_URL}/seguimientos/${proyecto.idSeg}`);
       const seguimiento = seguimientoRes.data;
-      const actualizado = { ...seguimiento, estadoseg: "1" };
+      const actualizado = { ...seguimiento, estadoSegu: "1" };
 
       await axios.put(`${API_BASE_URL}/seguimientos/${proyecto.idSeg}`, actualizado);
 
       setSnackbar({ open: true, message: 'Seguimiento cambiado a CONTINUAR', severity: 'success' });
-
       await cargarSeguimientosDesdeAPI();
     } catch (error) {
       setSnackbar({ open: true, message: 'Error al cambiar a CONTINUAR', severity: 'error' });
@@ -333,10 +377,8 @@ const GestionProyectosSeguimiento = () => {
         </Paper>
       ) : (
         <Paper sx={{ width: '100%', p: 2 }}>
-          { }
           <Paper sx={{ p: 2, mb: 2 }}>
             <Grid container spacing={2}>
-              { }
               <Grid item xs={12} sm={2}>
                 <TextField
                   label="ID Proyecto"
@@ -393,8 +435,8 @@ const GestionProyectosSeguimiento = () => {
 
               <Grid item xs={12} sm={2}>
                 <Select
-                  name="estadoSeg"
-                  value={filtros.estadoSeg || ''}
+                  name="estadoSegu"
+                  value={filtros.estadoSegu || ''}
                   onChange={handleFilterChange}
                   size="small"
                   displayEmpty
@@ -458,7 +500,7 @@ const GestionProyectosSeguimiento = () => {
                     <TableCell>{planes.find(p => String(p.id) === String(proyecto.idplan))?.name || 'N/A'}</TableCell>
                     <TableCell>{unidades.find(u => String(u.id) === String(proyecto.unidadejecutora))?.name || 'N/A'}</TableCell>
                     <TableCell>{estados.find(e => String(e.id) === String(proyecto.estado))?.name || 'N/A'}</TableCell>
-                    <TableCell>{new Date(proyecto.fechacrea).toLocaleDateString('es-CO')}</TableCell>
+                    <TableCell>{proyecto.fechacrea ? new Date(proyecto.fechacrea).toLocaleDateString('es-CO') : '-'}</TableCell>
                     <TableCell>
                       <IconButton color="secondary" onClick={() => {
                         setStorage("proyectoParaEditar", JSON.stringify(proyecto));
@@ -470,17 +512,17 @@ const GestionProyectosSeguimiento = () => {
                     {renderEstadoSeg(proyecto)}
                     {!esGestionador && (
                       <TableCell>
-                        {proyecto.estadoSeg.toLowerCase() === 'iniciar seguimiento' && (
+                        {proyecto.estadoSegu?.toLowerCase() === 'iniciar seguimiento' && (
                           <IconButton disabled>
                             <CloseCircle size={20} variant="Bold" color="gray" />
                           </IconButton>
                         )}
-                        {proyecto.estadoSeg.toLowerCase() === 'continuar seguimiento' && (
+                        {proyecto.estadoSegu?.toLowerCase() === 'continuar seguimiento' && (
                           <IconButton color="gray" onClick={() => cambiarASeguimientoTerminado(proyecto)}>
                             <Lock size={20} variant="Bold" />
                           </IconButton>
                         )}
-                        {proyecto.estadoSeg.toLowerCase() === 'seguimiento realizado' && (
+                        {proyecto.estadoSegu?.toLowerCase() === 'seguimiento realizado' && (
                           <IconButton color="gray" onClick={() => cambiarAContinuarSeguimiento(proyecto)}>
                             <Unlock size={20} variant="Bold" />
                           </IconButton>
@@ -512,10 +554,9 @@ const GestionProyectosSeguimiento = () => {
         </Paper>
       )}
 
-      {!esGestionador && <SeguimientoFechas />}
+      {!esGestionador && <SeguimientoFechas onFechaActualizada={cargarSeguimientosDesdeAPI} />}
 
-      { }
-      <Snackbar open={snackbar.open} autoHideDuration={3000} onClose={() => setSnackbar({ ...snackbar, open: false })}>
+      <Snackbar open={snackbar.open} autoHideDuration={4000} onClose={() => setSnackbar({ ...snackbar, open: false })}>
         <Alert severity={snackbar.severity} sx={{ width: '100%' }}>
           {snackbar.message}
         </Alert>

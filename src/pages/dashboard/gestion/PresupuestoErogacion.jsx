@@ -26,7 +26,7 @@ const PresupuestoErogacion = ({ idactividad }) => {
         const fetchErogaciones = async () => {
             try {
                 const response = await axios.get(`${API_BASE_URL}/erogacion-pl/actividad/${idactividad}`);
-                
+
                 setErogaciones(response.data);
                 calcularTotal(response.data);
             } catch (error) {

@@ -11,6 +11,12 @@ import {
 import axios from "axios";
 import { API_BASE_URL } from "src/config/api";
 
+const parseFechaLocal = (fechaStr) => {
+    if (!fechaStr) return new Date(NaN);
+    const soloFecha = String(fechaStr).split('T')[0];
+    return new Date(`${soloFecha}T00:00:00`);
+};
+
 const TablaDedicacionSemanal = ({
     idActividad,
     idPersonal,
@@ -22,10 +28,9 @@ const TablaDedicacionSemanal = ({
     const [loading, setLoading] = useState(false);
 
     useEffect(() => {
-        
         if (!idActividad || !idPersonal) return;
         cargar();
-    }, [idActividad, idPersonal]);
+    }, [idActividad, idPersonal, fechaInicio, fechaFin]);
 
     const cargar = async () => {
         try {
@@ -47,8 +52,10 @@ const TablaDedicacionSemanal = ({
 
             if (resDed.data?.length > 0) {
                 dataFinal = resDed.data.map((d) => {
-                    const fInicio = d.fechaInicio ? new Date(d.fechaInicio).toLocaleDateString() : "-";
-                    const fFin = d.fechaFin ? new Date(d.fechaFin).toLocaleDateString() : "-";
+                    const dateIni = d.fechaInicio ? parseFechaLocal(d.fechaInicio) : null;
+                    const dateFin = d.fechaFin ? parseFechaLocal(d.fechaFin) : null;
+                    const fInicio = dateIni && !isNaN(dateIni) ? dateIni.toLocaleDateString() : "-";
+                    const fFin = dateFin && !isNaN(dateFin) ? dateFin.toLocaleDateString() : "-";
 
                     return {
                         agno: d.agno,
@@ -60,7 +67,6 @@ const TablaDedicacionSemanal = ({
                     };
                 });
             } else {
-                
                 dataFinal = Object.keys(rangosCalculados).map((anio) => ({
                     agno: Number(anio),
                     rangoAnual: rangosCalculados[anio],
@@ -71,14 +77,12 @@ const TablaDedicacionSemanal = ({
                 }));
             }
 
-            
-            
             dataFinal.sort((a, b) => a.agno - b.agno);
 
             setDedicaciones(dataFinal);
         } catch (err) {
             console.error(err);
-            
+
             const errorRows = Object.keys(calcularRangoPorAnio()).map(anio => ({ agno: Number(anio) }));
             setDedicaciones(errorRows.sort((a, b) => a.agno - b.agno));
         } finally {
@@ -87,8 +91,8 @@ const TablaDedicacionSemanal = ({
     };
 
     const calcularSemanas = () => {
-        const inicio = new Date(fechaInicio);
-        const fin = new Date(fechaFin);
+        const inicio = parseFechaLocal(fechaInicio);
+        const fin = parseFechaLocal(fechaFin);
         if (isNaN(inicio) || isNaN(fin)) return;
 
         const result = [];
@@ -100,7 +104,7 @@ const TablaDedicacionSemanal = ({
             const endRange = endOfYear < fin ? endOfYear : fin;
 
             const diffDays = (endRange - current) / (1000 * 60 * 60 * 24);
-            const weeks = Math.ceil(diffDays / 7);
+            const weeks = Math.max(1, Math.ceil(diffDays / 7));
 
             result.push({
                 agno: year,
@@ -130,12 +134,10 @@ const TablaDedicacionSemanal = ({
         setDedicaciones(rows);
     };
 
-
-
     const calcularRangoPorAnio = () => {
-        const inicio = new Date(fechaInicio);
-        const fin = new Date(fechaFin);
-        if (isNaN(inicio) || isNaN(fin)) return [];
+        const inicio = parseFechaLocal(fechaInicio);
+        const fin = parseFechaLocal(fechaFin);
+        if (isNaN(inicio) || isNaN(fin)) return {};
 
         const rangos = {};
         let current = new Date(inicio);

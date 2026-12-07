@@ -25,7 +25,6 @@ import {
 } from '@mui/material';
 import ModalDedicacionSemanal from "./ModalDedicacionSemanal";
 
-
 import responsablesLocal from 'src/assets/data/responsables.json';
 import { Add } from 'iconsax-react';
 
@@ -39,22 +38,19 @@ const DedicacionPersonal = ({ idSeguimiento, idActividad, seguimientoTerminado =
     const [selectedToRemove, setSelectedToRemove] = useState('');
     const [openModalDedicacion, setOpenModalDedicacion] = useState(false);
     const [dedicacionActual, setDedicacionActual] = useState(null);
+
     const obtenerPersonalConHoras = async (idactividad) => {
         try {
-
             const response = await axios.get(`${API_BASE_URL}/personal/actividad/${idactividad}`);
             const personalList2 = response.data || [];
 
-
             const personalFiltrado = personalList2.filter(p => p.estado === 1);
-
 
             const personalConHoras = await Promise.all(
                 personalFiltrado.map(async (persona) => {
                     try {
                         const resHoras = await axios.get(`${API_BASE_URL}/horas-personal/personal/${persona.idpersonal}`);
                         const horasData = Array.isArray(resHoras.data) ? resHoras.data : [];
-
 
                         const horas = horasData.map(h => ({
                             agno: h.id?.agno || null,
@@ -77,16 +73,14 @@ const DedicacionPersonal = ({ idSeguimiento, idActividad, seguimientoTerminado =
         }
     };
 
-
     useEffect(() => {
         const fetchPersonal = async () => {
             if (!idActividad) return;
             try {
                 const personal = await obtenerPersonalConHoras(idActividad);
-                
                 setPersonalPlaneado(personal);
                 setPersonalList(personal);
-                fetchHorasSeguimiento(personal)
+                fetchHorasSeguimiento(personal);
             } catch (error) {
                 console.error('Error cargando personal planeado:', error);
             }
@@ -104,7 +98,6 @@ const DedicacionPersonal = ({ idSeguimiento, idActividad, seguimientoTerminado =
 
         if (!responsable) return "Sin nombre";
 
-
         const nombreCompleto =
             responsable.nombres?.trim() ||
             `${responsable.ap1Emp?.trim() || ""} ${responsable.ap2Emp?.trim() || ""} ${responsable.nomEmp?.trim() || ""}`.trim();
@@ -112,29 +105,22 @@ const DedicacionPersonal = ({ idSeguimiento, idActividad, seguimientoTerminado =
         return nombreCompleto || "Sin nombre";
     };
 
-
     const fetchHorasSeguimiento = async (personalA) => {
         try {
-
             const res = await axios.get(`${API_BASE_URL}/segpersonal/seguimiento/${idSeguimiento}`);
             const data = res.data;
             setHorasSeguimiento(data);
-
 
             const horasMap = new Map(
                 data.map(item => [`${item.idpersonal}-${item.agno}`, item])
             );
 
-
             const nuevasHoras = {};
             const actualizado = personalA.map(persona => {
                 const key = `${persona.idpersonal}-${yearNow}`;
-
                 const existente = horasMap.get(key);
 
-
                 if (existente) {
-
                     nuevasHoras[persona.idpersonal] = existente.horaseg;
 
                     const sinActual = persona.horas.filter(h => h.agno !== yearNow);
@@ -150,7 +136,6 @@ const DedicacionPersonal = ({ idSeguimiento, idActividad, seguimientoTerminado =
                         ]
                     };
                 } else {
-
                     const sinActual = persona.horas.filter(h => h.agno !== yearNow);
                     return {
                         ...persona,
@@ -182,8 +167,6 @@ const DedicacionPersonal = ({ idSeguimiento, idActividad, seguimientoTerminado =
                 if (!res.ok) throw new Error("Error al consultar API de responsables");
                 const data = await res.json();
 
-                
-
                 let responsablesOrdenados = [];
 
                 if (Array.isArray(data) && data.length > 0) {
@@ -209,7 +192,6 @@ const DedicacionPersonal = ({ idSeguimiento, idActividad, seguimientoTerminado =
 
         fetchResponsables();
     }, []);
-
 
     const handleHoraChange = (id, value) => {
         setHorasActuales(prev => ({ ...prev, [id]: value }));
@@ -263,25 +245,21 @@ const DedicacionPersonal = ({ idSeguimiento, idActividad, seguimientoTerminado =
         const seguimientoActual = persona.horas?.find(h => h.agno === yearNow);
 
         try {
-
             if (seguimientoActual?.idsegpersonal) {
                 await axios.delete(
                     `${API_BASE_URL}/segpersonal/${seguimientoActual.idsegpersonal}`
                 );
             }
 
-
             const { data: personalAPI } = await axios.get(`${API_BASE_URL}/personal/${idToRemove}`);
 
             if (personalAPI) {
-
                 const payloadPersonal = { ...personalAPI, estado: 0 };
                 await axios.put(
                     `${API_BASE_URL}/personal/${idToRemove}`,
                     payloadPersonal
                 );
             }
-
 
             setPersonalList(prev => prev.filter(p => p.idpersonal !== idToRemove));
             setHorasActuales(prev => {
@@ -320,7 +298,6 @@ const DedicacionPersonal = ({ idSeguimiento, idActividad, seguimientoTerminado =
     const [cantidadPorAnio, setCantidadPorAnio] = useState({});
     const [cargos, setCargos] = useState([]);
 
-
     useEffect(() => {
         const fetchCargos = async () => {
             try {
@@ -333,9 +310,21 @@ const DedicacionPersonal = ({ idSeguimiento, idActividad, seguimientoTerminado =
         fetchCargos();
     }, []);
 
+    const existePersonaEnActividad = (codEmp) => {
+        const codLimpio = String(codEmp || "").trim();
+        if (!codLimpio || codLimpio.toLowerCase() === "sin definir") return false;
+        return personalList.some(
+            (p) => String(p.nombreparticpprs || "").trim() === codLimpio
+        );
+    };
+
     const handleAgregarPersonal = async () => {
         if (!dedicacionSeleccionada) {
+            return;
+        }
 
+        if (tipoPersonal === 'persona' && existePersonaEnActividad(dedicacionSeleccionada)) {
+            alert("Esta persona ya se encuentra asignada a esta actividad.");
             return;
         }
 
@@ -344,7 +333,6 @@ const DedicacionPersonal = ({ idSeguimiento, idActividad, seguimientoTerminado =
 
         if (tipoPersonal === 'persona') totalCantidad = 1;
         if (tipoPersonal === 'cargo' && totalCantidad <= 0) {
-
             return;
         }
 
@@ -371,8 +359,6 @@ const DedicacionPersonal = ({ idSeguimiento, idActividad, seguimientoTerminado =
             }
         }
 
-        
-
         const nuevoPersonal = {
             tipo: tipoPersonal,
             nombreparticpprs,
@@ -386,10 +372,7 @@ const DedicacionPersonal = ({ idSeguimiento, idActividad, seguimientoTerminado =
             })),
         };
 
-        
-
         try {
-
             const dataPersonal = {
                 idpersonal: 0,
                 nombreparticpprs: nuevoPersonal.nombreparticpprs,
@@ -409,7 +392,6 @@ const DedicacionPersonal = ({ idSeguimiento, idActividad, seguimientoTerminado =
             const creado = await resPersonal.json();
             const idPersonal = creado.idpersonal;
 
-
             for (const registro of nuevoPersonal.horas) {
                 const { agno, horas, CantPer } = registro;
 
@@ -428,13 +410,11 @@ const DedicacionPersonal = ({ idSeguimiento, idActividad, seguimientoTerminado =
                 if (!resHoras.ok) throw new Error(`Error guardando horas para ${agno}`);
             }
 
-
             const actualizado = await obtenerPersonalConHoras(idActividad);
             setPersonalPlaneado(actualizado);
             setPersonalList(actualizado);
 
             if (onUpdated) onUpdated();
-
 
             setDedicacionSeleccionada('');
             setHorasPorAnio({});
@@ -451,6 +431,13 @@ const DedicacionPersonal = ({ idSeguimiento, idActividad, seguimientoTerminado =
                 return;
             }
 
+            if (
+                nuevoPersonal.tipo === "persona" &&
+                existePersonaEnActividad(nuevoPersonal.idpersona)
+            ) {
+                alert("Esta persona ya se encuentra asignada a esta actividad.");
+                return;
+            }
 
             let valorprs = 0;
             let nombreparticpprs = "";
@@ -487,7 +474,6 @@ const DedicacionPersonal = ({ idSeguimiento, idActividad, seguimientoTerminado =
                 }
             }
 
-
             const dataPersonal = {
                 idactividad: idActividad,
                 nombreparticpprs,
@@ -507,7 +493,6 @@ const DedicacionPersonal = ({ idSeguimiento, idActividad, seguimientoTerminado =
             const creadoPersonal = await resPersonal.json();
             const idPersonalCreado = creadoPersonal.idpersonal;
 
-
             for (const h of nuevoPersonal.horas || []) {
                 const horasPayload = {
                     id: { idPersonal: idPersonalCreado, agno: h.agno },
@@ -524,7 +509,6 @@ const DedicacionPersonal = ({ idSeguimiento, idActividad, seguimientoTerminado =
                 if (!resHoras.ok)
                     throw new Error(`Error creando registro de horas para ${h.agno}`);
             }
-
 
             if (nuevoPersonal.dedicaciones && nuevoPersonal.dedicaciones.length > 0) {
                 for (const d of nuevoPersonal.dedicaciones) {
@@ -554,13 +538,11 @@ const DedicacionPersonal = ({ idSeguimiento, idActividad, seguimientoTerminado =
                 }
             }
 
-
             const actualizado = await obtenerPersonalConHoras(idActividad);
             setPersonalPlaneado(actualizado);
             setPersonalList(actualizado);
 
             alert("Dedicación registrada correctamente");
-
 
             setDedicacionSeleccionada("");
             setHorasPorAnio({});
@@ -572,8 +554,6 @@ const DedicacionPersonal = ({ idSeguimiento, idActividad, seguimientoTerminado =
             alert("Error al guardar la dedicación");
         }
     };
-
-
 
     return (
         <Box component={Paper} p={2} mt={2}>
@@ -658,16 +638,17 @@ const DedicacionPersonal = ({ idSeguimiento, idActividad, seguimientoTerminado =
                 </Button>
             </Box>
 
-            { }
             <Box mt={4}>
                 <Typography variant="h6" gutterBottom>Adicionar Dedicación de Personal</Typography>
 
-                { }
                 <FormControl fullWidth sx={{ mb: 2 }}>
                     <RadioGroup
                         row
                         value={tipoPersonal}
-                        onChange={(e) => setTipoPersonal(e.target.value)}
+                        onChange={(e) => {
+                            setTipoPersonal(e.target.value);
+                            setDedicacionSeleccionada('');
+                        }}
                     >
                         <FormControlLabel value="persona" control={<Radio />} label="Por Persona" />
                         <FormControlLabel value="cargo" control={<Radio />} label="Por Cargo" />
@@ -675,7 +656,6 @@ const DedicacionPersonal = ({ idSeguimiento, idActividad, seguimientoTerminado =
                 </FormControl>
 
                 <Grid container>
-                    { }
                     <Grid item xs={12} md={6} sx={{ mb: 2 }}>
                         {tipoPersonal === 'persona' && (
                             <Autocomplete
@@ -724,6 +704,13 @@ const DedicacionPersonal = ({ idSeguimiento, idActividad, seguimientoTerminado =
                                 return;
                             }
 
+                            if (
+                                tipoPersonal === "persona" &&
+                                existePersonaEnActividad(dedicacionSeleccionada)
+                            ) {
+                                alert("Esta persona ya se encuentra asignada a esta actividad.");
+                                return;
+                            }
 
                             setDedicacionActual({
                                 tipo: tipoPersonal,
@@ -738,7 +725,6 @@ const DedicacionPersonal = ({ idSeguimiento, idActividad, seguimientoTerminado =
                     </Button>
                 </Box>
 
-                { }
                 <ModalDedicacionSemanal
                     open={openModalDedicacion}
                     onClose={() => setOpenModalDedicacion(false)}

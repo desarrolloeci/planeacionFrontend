@@ -19,9 +19,8 @@ const SeguimientoMetas = ({ idSeguimiento, idProyecto }) => {
     useEffect(() => {
         const cargarDatos = async () => {
             try {
-
                 const { data: metasData } = await axios.get(`${API_BASE_URL}/proyectos/${idProyecto}`);
-                const metasEspecificasFiltradas = metasData.objetivos.filter(m => m.tipoob === 3);
+                const metasEspecificasFiltradas = (metasData.objetivos || []).filter(m => m.tipoob === 3);
                 setMetasEspecificas(metasEspecificasFiltradas);
 
                 setAvancesMetas(metasEspecificasFiltradas.reduce((acc, meta) => ({
@@ -29,21 +28,19 @@ const SeguimientoMetas = ({ idSeguimiento, idProyecto }) => {
                     [meta.idobjetivo]: '',
                 }), {}));
 
-
                 const { data: indicadoresData } = await axios.get(`${API_BASE_URL}/indicadores/proyecto/${idProyecto}`);
-                setIndicadores(indicadoresData);
-                setIndicadoresResultados(indicadoresData.reduce((acc, ind) => ({
+                const listaIndicadores = indicadoresData || [];
+                setIndicadores(listaIndicadores);
+                setIndicadoresResultados(listaIndicadores.reduce((acc, ind) => ({
                     ...acc,
                     [ind.idindicador]: { resultado: '', descripcion: '' },
                 }), {}));
 
-
                 if (idSeguimiento) {
-
                     const { data: metasAvance } = await axios.get(`${API_BASE_URL}/segmetas/seguimiento/${idSeguimiento}`);
-                    setMetasExistentes(metasAvance);
+                    setMetasExistentes(metasAvance || []);
 
-                    const metasAvanceMap = metasAvance.reduce((acc, item) => {
+                    const metasAvanceMap = (metasAvance || []).reduce((acc, item) => {
                         acc[item.idmetaobj] = item.descripavancemetobj || '';
                         return acc;
                     }, {});
@@ -57,11 +54,10 @@ const SeguimientoMetas = ({ idSeguimiento, idProyecto }) => {
                         )
                     );
 
-
                     const { data: indicadoresAvance } = await axios.get(`${API_BASE_URL}/segindicador/seguimiento/${idSeguimiento}`);
-                    setIndicadoresExistentes(indicadoresAvance);
+                    setIndicadoresExistentes(indicadoresAvance || []);
 
-                    const indicadoresAvanceMap = indicadoresAvance.reduce((acc, item) => {
+                    const indicadoresAvanceMap = (indicadoresAvance || []).reduce((acc, item) => {
                         acc[item.idindicador] = {
                             resultado: item.resultado || '',
                             descripcion: item.descripresult || ''
@@ -71,7 +67,7 @@ const SeguimientoMetas = ({ idSeguimiento, idProyecto }) => {
 
                     setIndicadoresResultados(
                         Object.fromEntries(
-                            indicadoresData.map(indicador => [
+                            listaIndicadores.map(indicador => [
                                 indicador.idindicador,
                                 indicadoresAvanceMap[indicador.idindicador] || { resultado: '', descripcion: '' }
                             ])
@@ -89,29 +85,27 @@ const SeguimientoMetas = ({ idSeguimiento, idProyecto }) => {
         }
     }, [idProyecto, idSeguimiento]);
 
-
     const guardarAvanceMeta = async (idobjetivo, avance) => {
         if (!idSeguimiento) return;
 
         try {
             const existente = metasExistentes.find(m => m.idmetaobj === idobjetivo);
 
-            
-
             if (existente) {
-
                 await axios.put(`${API_BASE_URL}/segmetas/${existente.idmetasseg}`, {
                     idmetaobj: idobjetivo,
-                    idseguimeinto: idSeguimiento,
+                    idseguimiento: idSeguimiento,
                     descripavancemetobj: avance
                 });
             } else {
-
-                await axios.post(`${API_BASE_URL}/segmetas`, {
+                const res = await axios.post(`${API_BASE_URL}/segmetas`, {
                     idmetaobj: idobjetivo,
-                    idseguimeinto: idSeguimiento,
+                    idseguimiento: idSeguimiento,
                     descripavancemetobj: avance
                 });
+                if (res.data) {
+                    setMetasExistentes(prev => [...prev, res.data]);
+                }
             }
 
             setSnackbar({ open: true, message: 'Avance de meta guardado', severity: 'success' });
@@ -121,41 +115,27 @@ const SeguimientoMetas = ({ idSeguimiento, idProyecto }) => {
         }
     };
 
-
     const guardarIndicadores = async () => {
         if (!idSeguimiento) return;
 
         try {
-
-            
-
             for (const [idindicador, datos] of Object.entries(indicadoresResultados)) {
-
-                
-
-                
-
-                const existente = indicadoresExistentes.find(i => i.idindicador === parseInt(idindicador));
-
-                
+                const existente = indicadoresExistentes.find(i => i.idindicador === parseInt(idindicador, 10));
 
                 if (existente) {
-
                     await axios.put(`${API_BASE_URL}/segindicador/${existente.idindicadorseg}`, {
-                        idindicador: parseInt(idindicador),
+                        idindicador: parseInt(idindicador, 10),
                         idseguimiento: idSeguimiento,
                         resultado: datos.resultado,
                         descripresult: datos.descripcion,
                         idindicadorseg: existente.idindicadorseg
                     });
                 } else {
-
                     await axios.post(`${API_BASE_URL}/segindicador`, {
-                        idindicador: parseInt(idindicador),
+                        idindicador: parseInt(idindicador, 10),
                         idseguimiento: idSeguimiento,
                         resultado: datos.resultado,
                         descripresult: datos.descripcion,
-
                     });
                 }
             }

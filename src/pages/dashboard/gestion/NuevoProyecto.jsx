@@ -134,6 +134,7 @@ export default function NuevoProyecto({ modoEdicion = false, datosIniciales = nu
                 fechainipr: datosIniciales.fechainipr?.split('T')[0] || '',
                 fechafinpr: datosIniciales.fechafinpr?.split('T')[0] || '',
                 fechacrea: datosIniciales.fechacrea?.split('T')[0] || new Date().toISOString().split('T')[0],
+                sniespr: datosIniciales.sniespr ? String(datosIniciales.sniespr).trim() : '',
                 ccdirectorpr: datosIniciales.ccdirectorpr || '',
                 ccresponsablepr: datosIniciales.ccresponsablepr || ''
             };
@@ -850,9 +851,8 @@ export default function NuevoProyecto({ modoEdicion = false, datosIniciales = nu
 
     const getNombreSnies = (id) => {
         if (!snies || snies.length === 0 || !id) return '';
-        const encontrado = snies.find(item => String(item.id) === String(id));
+        const encontrado = snies.find(item => String(item.id).trim() === String(id).trim());
         if (!encontrado) return '';
-
 
         return encontrado.cod_cco_Extr
             ? `${encontrado.name} (${encontrado.cod_cco_Extr})`
@@ -880,18 +880,34 @@ export default function NuevoProyecto({ modoEdicion = false, datosIniciales = nu
 
     const aniosO = [2025, 2026, 2027, 2028, 2029];
 
-    const getAniosDesdeRangoFechas = (fechaInicio, fechaFin) => {
-
-
-
-
-        const anioInicio = new Date(fechaInicio).getFullYear();
-        const anioFin = new Date(fechaFin).getFullYear();
-        const anios = [];
-        for (let anio = anioInicio; anio <= anioFin; anio++) {
-            anios.push(anio);
+    const extraerAnioSeguro = (fecha) => {
+        if (!fecha) return null;
+        const str = String(fecha).split('T')[0];
+        const partes = str.split('-');
+        if (partes.length >= 1 && !Number.isNaN(Number(partes[0]))) {
+            return Number(partes[0]);
         }
-        return anios;
+        const d = new Date(fecha);
+        return Number.isNaN(d.getTime()) ? null : d.getFullYear();
+    };
+
+    const getAniosDesdeRangoFechas = (fechaInicio, fechaFin) => {
+        const anioInicioAct = extraerAnioSeguro(fechaInicio);
+        const anioFinAct = extraerAnioSeguro(fechaFin);
+        const anioInicioProy = extraerAnioSeguro(formData?.fechainipr);
+        const anioFinProy = extraerAnioSeguro(formData?.fechafinpr);
+
+        const inicio = Math.max(
+            anioInicioAct || anioInicioProy || new Date().getFullYear(),
+            anioInicioProy || 0
+        );
+        const fin = anioFinAct || anioFinProy || inicio;
+
+        const listaAnios = [];
+        for (let anio = inicio; anio <= fin; anio++) {
+            listaAnios.push(anio);
+        }
+        return listaAnios;
     };
 
     const [anios, setAnios] = useState([]);
@@ -934,6 +950,7 @@ export default function NuevoProyecto({ modoEdicion = false, datosIniciales = nu
                 fechainipr: datosIniciales.fechainipr?.split('T')[0] || '',
                 fechafinpr: datosIniciales.fechafinpr?.split('T')[0] || '',
                 fechacrea: datosIniciales.fechacrea?.split('T')[0] || new Date().toISOString().split('T')[0],
+                sniespr: datosIniciales.sniespr ? String(datosIniciales.sniespr).trim() : '',
                 ccdirectorpr: datosIniciales.ccdirectorpr || '',
                 ccresponsablepr: datosIniciales.ccresponsablepr || ''
             };
@@ -1088,20 +1105,36 @@ export default function NuevoProyecto({ modoEdicion = false, datosIniciales = nu
 
     const handleEnviarODI = async () => {
         try {
-            const proyectoData = await fetchProyecto(proyecto.idproyecto);
+            const idProy = formData.idproyecto || proyecto?.idproyecto;
+            if (!idProy) {
+                showSnackbar("No se encontró el identificador del proyecto.", "error");
+                return;
+            }
+
+            const proyectoData = await fetchProyecto(idProy);
+
+            const estadoRevisionOdi = (estados || []).find((est) =>
+                String(est.name || '')
+                    .toLowerCase()
+                    .normalize('NFD')
+                    .replace(/[\u0300-\u036f]/g, '')
+                    .includes('revision de la odi')
+            );
+
+            const idEstadoOdi = estadoRevisionOdi ? Number(estadoRevisionOdi.id) : 45;
 
             const proyectoActualizado = {
                 ...proyectoData,
-                estadopr: 45,
+                estadopr: idEstadoOdi,
                 observacionadmin: "Se envia a la odi para revisión.",
             };
 
             await updateProyecto(proyectoActualizado);
-            router.back();
-            navigate(-1)
+            showSnackbar("Proyecto enviado a revisión de la ODI correctamente.", "success");
+            navigate(paths.dashboard.gestion.gestionProyectosActivos);
         } catch (error) {
             console.error("Error al actualizar proyecto:", error);
-            alert("Hubo un error al actualizar el proyecto.");
+            showSnackbar("Hubo un error al enviar el proyecto a la ODI.", "error");
         }
     };
 
@@ -1109,15 +1142,10 @@ export default function NuevoProyecto({ modoEdicion = false, datosIniciales = nu
         try {
             const exito = await guardarStep();
             if (exito) {
-
-
-                await handleEnviarODI()
-
-
-                router.back();
+                await handleEnviarODI();
             }
         } catch (error) {
-            console.error("Error en guardar y salir:", error);
+            console.error("Error en enviar a la ODI:", error);
             showSnackbar("Error al guardar el proyecto.", "error");
         }
     };
@@ -1641,22 +1669,20 @@ export default function NuevoProyecto({ modoEdicion = false, datosIniciales = nu
             const nuevosFactores = formData.factores.filter((_, i) => i !== index);
 
 
-            const existenFactoresDelEje = nuevosFactores.some(f => f.eje === idEje);
+            const existenFactoresDelEje = nuevosFactores.some(f => Number(f.eje) === Number(idEje));
 
             let nuevosEjes = formData.ejes;
 
-
             if (!existenFactoresDelEje) {
-                const ejeParaEliminar = formData.ejes.find(e => e.idejeprograma === idEje);
+                const ejeParaEliminar = formData.ejes.find(e => Number(e.idejeprograma) === Number(idEje));
                 if (ejeParaEliminar?.idejeprograma && ejeParaEliminar?.idproyecto) {
-                    await fetch(`${API_BASE_URL}/eje-programa-proyecto/${ejeParaEliminar.idejeprograma}`, {
+                    await fetch(`${API_BASE_URL}/eje-programa-proyecto/${ejeParaEliminar.idproyecto}/${ejeParaEliminar.idejeprograma}`, {
                         method: 'DELETE',
                         headers: { 'Content-Type': 'application/json' },
                     });
                 }
 
-
-                nuevosEjes = formData.ejes.filter(e => e.idejeprograma !== idEje);
+                nuevosEjes = formData.ejes.filter(e => Number(e.idejeprograma) !== Number(idEje));
             }
 
 
@@ -1835,7 +1861,12 @@ export default function NuevoProyecto({ modoEdicion = false, datosIniciales = nu
             const objetivosAGuardar = formData.objetivos.filter((obj) => obj.tipoob === tipo);
 
             if (objetivosAGuardar.length === 0) {
-                showSnackbar("No hay objetivos para guardar en esta sección", "info");
+                showSnackbar(
+                    tipo === 3
+                        ? "No hay metas para guardar en esta sección"
+                        : "No hay objetivos para guardar en esta sección",
+                    "info"
+                );
                 return;
             }
 
@@ -1871,7 +1902,10 @@ export default function NuevoProyecto({ modoEdicion = false, datosIniciales = nu
                 }
             }
 
-            showSnackbar("Objetivos guardados correctamente", "success");
+            showSnackbar(
+                tipo === 3 ? "Metas guardadas correctamente" : "Objetivos guardados correctamente",
+                "success"
+            );
         } catch (error) {
             console.error(error);
             showSnackbar("Error al guardar los objetivos", "error");
@@ -2041,18 +2075,20 @@ export default function NuevoProyecto({ modoEdicion = false, datosIniciales = nu
                                 </FormControl>
                             </Grid>
                             <Grid item xs={12} md={8}>
-                                <FormControl sx={{ width: "50%" }}>
-                                    <InputLabel id="pais-label">SNIES</InputLabel>
+                                <FormControl fullWidth>
+                                    <InputLabel id="snies-label">Centro Operativo / SNIES</InputLabel>
                                     <Select
-                                        labelId="plan-label"
+                                        labelId="snies-label"
                                         name="sniespr"
-                                        value={formData.sniespr}
+                                        value={formData.sniespr ? String(formData.sniespr).trim() : ''}
                                         onChange={handleChange}
-                                        label="SNIES"
+                                        label="Centro Operativo / SNIES"
                                     >
                                         {snies.map((status) => (
-                                            <MenuItem key={status.id} value={status.id}>
-                                                {`${status.name}`}
+                                            <MenuItem key={status.id} value={String(status.id).trim()}>
+                                                {status.cod_cco_Extr
+                                                    ? `${status.name} (${status.cod_cco_Extr})`
+                                                    : status.name}
                                             </MenuItem>
                                         ))}
                                     </Select>
@@ -2997,63 +3033,98 @@ export default function NuevoProyecto({ modoEdicion = false, datosIniciales = nu
                                             }
 
                                             try {
-                                                for (const element of caracteristicaActual) {
-                                                    const caracteristicaData = caracteristicas.find(c => c.id === parseInt(element));
-                                                    if (!caracteristicaData) continue;
+                                                const seleccionadas = caracteristicaActual
+                                                    .map((id) => caracteristicas.find((c) => Number(c.id) === Number(id)))
+                                                    .filter(Boolean);
 
-                                                    let idEje = caracteristicaData.eje;
-                                                    const existeEje = formData.ejes.some(e => e.idejeprograma === idEje);
+                                                const ejesExistentes = new Set(
+                                                    (formData.ejes || [])
+                                                        .map((e) => Number(e.idejeprograma))
+                                                        .filter((id) => Number.isFinite(id) && id > 0)
+                                                );
 
-                                                    if (!existeEje) {
-                                                        const ejeBody = {
-                                                            idejeprograma: idEje,
-                                                            idproyecto: formData.idproyecto,
-                                                            ejeppal: 0
-                                                        };
-
-                                                        const resEje = await fetch(`${API_BASE_URL}/eje-programa-proyecto`, {
-                                                            method: "POST",
-                                                            headers: { "Content-Type": "application/json" },
-                                                            body: JSON.stringify(ejeBody)
-                                                        });
-
-                                                        if (!resEje.ok) throw new Error("Error guardando eje");
+                                                const nuevosEjesIds = new Set();
+                                                for (const car of seleccionadas) {
+                                                    const idEje = Number(car.eje);
+                                                    if (Number.isFinite(idEje) && idEje > 0 && !ejesExistentes.has(idEje)) {
+                                                        nuevosEjesIds.add(idEje);
                                                     }
+                                                }
 
-                                                    const factorBody = {
+                                                const ejesCreados = [];
+                                                for (const idEje of nuevosEjesIds) {
+                                                    const ejeBody = {
+                                                        idejeprograma: idEje,
                                                         idproyecto: formData.idproyecto,
-                                                        idfactor: caracteristicaData.relacionfactor,
-                                                        idfin: caracteristicaData.relacionfin,
-                                                        nombrecaract: caracteristicaData.name,
-                                                        idfactintegral: caracteristicaData.facintegral,
-                                                        eje: idEje
+                                                        ejeppal: 0,
                                                     };
 
+                                                    const resEje = await fetch(`${API_BASE_URL}/eje-programa-proyecto`, {
+                                                        method: "POST",
+                                                        headers: { "Content-Type": "application/json" },
+                                                        body: JSON.stringify(ejeBody),
+                                                    });
+
+                                                    if (!resEje.ok) throw new Error("Error guardando eje");
+                                                    ejesCreados.push({
+                                                        idejeprograma: idEje,
+                                                        idproyecto: formData.idproyecto,
+                                                        ejeppal: false,
+                                                    });
+                                                }
+
+                                                const factoresCreados = [];
+                                                for (const car of seleccionadas) {
+                                                    const idEje = Number(car.eje);
+                                                    const factorBody = {
+                                                        idproyecto: formData.idproyecto,
+                                                        idfactor: car.relacionfactor,
+                                                        idfin: car.relacionfin,
+                                                        nombrecaract: car.name,
+                                                        idfactintegral: car.facintegral,
+                                                        eje: Number.isFinite(idEje) && idEje > 0 ? idEje : car.eje,
+                                                    };
 
                                                     const resFactor = await fetch(`${API_BASE_URL}/fin-factor`, {
                                                         method: "POST",
                                                         headers: { "Content-Type": "application/json" },
-                                                        body: JSON.stringify(factorBody)
+                                                        body: JSON.stringify(factorBody),
                                                     });
 
                                                     if (!resFactor.ok) throw new Error("Error guardando factor");
                                                     const creado = await resFactor.json();
-
-
-                                                    setFormData(prev => {
-                                                        const nuevosFactores = [...prev.factores, { ...factorBody, idfactor: creado.idfactor }];
-                                                        const nuevosEjes = existeEje
-                                                            ? prev.ejes
-                                                            : [...prev.ejes, { idejeprograma: idEje, idproyecto: formData.idproyecto, ejeppal: false }];
-                                                        return { ...prev, factores: nuevosFactores, ejes: nuevosEjes };
+                                                    factoresCreados.push({
+                                                        ...factorBody,
+                                                        idfactor: creado.idfactor ?? factorBody.idfactor,
                                                     });
                                                 }
 
+                                                setFormData((prev) => {
+                                                    const mapaEjes = new Map();
+                                                    for (const e of prev.ejes || []) {
+                                                        const key = Number(e.idejeprograma);
+                                                        if (Number.isFinite(key) && key > 0) {
+                                                            mapaEjes.set(key, e);
+                                                        }
+                                                    }
+                                                    for (const e of ejesCreados) {
+                                                        const key = Number(e.idejeprograma);
+                                                        if (!mapaEjes.has(key)) {
+                                                            mapaEjes.set(key, e);
+                                                        }
+                                                    }
+
+                                                    return {
+                                                        ...prev,
+                                                        factores: [...(prev.factores || []), ...factoresCreados],
+                                                        ejes: Array.from(mapaEjes.values()),
+                                                    };
+                                                });
 
                                                 if (!finYaDefinido) {
-                                                    setFinActual('');
+                                                    setFinActual("");
                                                 }
-                                                setFactorActual('');
+                                                setFactorActual("");
                                                 setCaracteristicaActual([]);
                                                 showSnackbar("Factores y ejes guardados correctamente", "success");
                                             } catch (error) {
@@ -3183,7 +3254,17 @@ export default function NuevoProyecto({ modoEdicion = false, datosIniciales = nu
                         )
                         }
 
-                        {formData.ejes.map((item, idx) => (
+                        {Object.values(
+                            formData.ejes.reduce((acc, item) => {
+                                const key = Number(item.idejeprograma);
+                                if (!acc[key]) {
+                                    acc[key] = { ...item };
+                                } else if (item.ejeppal) {
+                                    acc[key].ejeppal = true;
+                                }
+                                return acc;
+                            }, {})
+                        ).map((item, idx) => (
                             <Card sx={{ p: 3, width: "100%", mb: 3, position: "relative" }} key={idx}>
                                 <Box sx={{ position: "absolute", top: 16, right: 16, display: "flex", gap: 1 }}>
                                     <Button
@@ -5621,7 +5702,7 @@ export default function NuevoProyecto({ modoEdicion = false, datosIniciales = nu
         addKeyValueLong('Plan', getNombrePorId(planes, proyecto.idplan));
         addKeyValueLong('Responsable', getNombrePorStr(responsables, proyecto.ccresponsablepr));
         addKeyValueLong('Unidad Ejecutora', getNombrePorId(unidadejecutora, proyecto.unidadejecutora));
-        addKeyValueLong('SNIES', getNombreSnies(snies, proyecto.sniespr));
+        addKeyValueLong('SNIES', getNombreSnies(proyecto?.sniespr));
         addKeyValueLong('Estado', getNombrePorSec(estados, proyecto.estadopr));
 
         addKeyValues(
@@ -6018,20 +6099,7 @@ export default function NuevoProyecto({ modoEdicion = false, datosIniciales = nu
                             />
                         </Grid>
 
-                        <Grid item xs={6}>
-                            <TextField
-                                label="% Avance"
-                                type="number"
-                                fullWidth
-                                value={actividadEnEdicion?.porcejecucionact || ''}
-                                onChange={(e) =>
-                                    setActividadEnEdicion((prev) => ({
-                                        ...prev,
-                                        porcejecucionact: e.target.value,
-                                    }))
-                                }
-                            />
-                        </Grid>
+                        {/* Campo % Avance oculto durante la etapa de formulación */}
 
                         <Grid item xs={12}>
                             <Autocomplete
@@ -6539,8 +6607,21 @@ export default function NuevoProyecto({ modoEdicion = false, datosIniciales = nu
                                             return;
                                         }
 
-
-
+                                        if (tipoPersonal === "persona") {
+                                            const yaAsignada = (actividadEnEdicion?.personal || []).some(
+                                                (p) =>
+                                                    p.tipo === "persona" &&
+                                                    String(p.nombreparticpprs || p.idpersona).trim() ===
+                                                    String(dedicacionSeleccionada).trim()
+                                            );
+                                            if (yaAsignada) {
+                                                showSnackbar(
+                                                    "Esta persona ya se encuentra asignada a esta actividad.",
+                                                    "warning"
+                                                );
+                                                return;
+                                            }
+                                        }
 
                                         setDedicacionActual({
                                             tipo: tipoPersonal,
@@ -7210,7 +7291,7 @@ export default function NuevoProyecto({ modoEdicion = false, datosIniciales = nu
                                     ['Plan', getNombrePorId(planes, proyecto?.idplan)],
                                     ['Responsable', getNombrePorStr(responsables, proyecto?.ccresponsablepr)],
                                     ['Unidad Ejecutora', getNombrePorId(unidadejecutora, proyecto?.unidadejecutora)],
-                                    ['SNIES', getNombreSnies(snies, proyecto?.sniespr)],
+                                    ['SNIES', getNombreSnies(proyecto?.sniespr)],
                                     ['Estado del Proyecto', getNombrePorSec(estados, proyecto?.estadopr)],
                                 ].map(([label, value], index) => (
                                     <TableRow key={index}>
